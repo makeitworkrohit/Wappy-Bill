@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+pymongo
+python-dotenv
+reportlab
+requests
+python-multipart
+twilio

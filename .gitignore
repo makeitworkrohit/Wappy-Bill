@@ -1,0 +1,49 @@
+# ── Environment / Secrets ─────────────────────────────────────
+# NEVER commit this file — copy .env.example and fill in your values
+.env
+.env.local
+.env.*.local
+
+# ── Python ────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+*.egg
+.installed.cfg
+pip-selfcheck.json
+
+# ── Virtual Environments ──────────────────────────────────────
+venv/
+.venv/
+env/
+ENV/
+.env/
+
+# ── Generated Bills / PDFs ────────────────────────────────────
+generated_bills/
+
+# ── IDE / Editor ──────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ── OS ────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+
+# ── Logs ─────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── ngrok ────────────────────────────────────────────────────
+.ngrok
+ngrok.yml
