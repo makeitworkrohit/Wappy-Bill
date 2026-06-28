@@ -1,0 +1,22 @@
+# ── Don't send these to Docker build context ─────────────
+.git
+.gitignore
+.env
+.env.local
+.env.*.local
+__pycache__
+*.pyc
+*.pyo
+venv/
+.venv/
+env/
+generated_bills/
+.vscode/
+.idea/
+*.log
+logs/
+.ngrok
+ngrok.yml
+README.md
+.dockerignore
+Dockerfile

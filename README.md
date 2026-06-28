@@ -105,10 +105,57 @@ migrate.py         one-time DB setup script
 
 ## Status
 
-This is a local-first build. It runs on your own machine using ngrok to bridge WhatsApp messages. Work is ongoing to package it for cloud deployment so multiple businesses can use it without any local setup.
+Cloud-ready. Runs locally with ngrok for development, or deploy to Google Cloud Run for production — anyone can use it by scanning the Twilio QR code.
+
+---
+
+## Deploy to Google Cloud Run
+
+Skip ngrok entirely. Get a permanent HTTPS URL that's always on.
+
+### Prerequisites
+
+1. A Google Cloud account with billing enabled ([cloud.google.com](https://cloud.google.com))
+2. Install the [gcloud CLI](https://cloud.google.com/sdk/docs/install)
+3. Log in and set your project:
+
+```bash
+gcloud auth login
+gcloud config set project YOUR_PROJECT_ID
+```
+
+### Deploy (one command)
+
+```bash
+gcloud run deploy wappy-bill \
+  --source . \
+  --region asia-south1 \
+  --allow-unauthenticated \
+  --set-env-vars MONGO_URI="your_mongo_uri",APPYFLOW_API_KEY="your_key",DEFAULT_BUSINESS_ID="your_bid",TWILIO_ACCOUNT_SID="your_sid",TWILIO_AUTH_TOKEN="your_token",TWILIO_WHATSAPP_NUMBER="whatsapp:+14155238886"
+```
+
+On first run, it will ask to enable Cloud Build + Artifact Registry — say yes.
+
+### After deploy
+
+1. Copy the URL it gives you (e.g. `https://wappy-bill-xxxxx-el.a.run.app`)
+2. Run this to set `PUBLIC_URL`:
+```bash
+gcloud run services update wappy-bill \
+  --region asia-south1 \
+  --update-env-vars PUBLIC_URL="https://wappy-bill-xxxxx-el.a.run.app"
+```
+3. Go to [Twilio Console](https://console.twilio.com) → Messaging → WhatsApp sandbox
+4. Set webhook URL to `https://wappy-bill-xxxxx-el.a.run.app/webhook`
+5. Done. Anyone scans the QR code and it just works.
+
+### Cost
+
+Cloud Run free tier covers ~2 million requests/month. For a WhatsApp bot, you'll likely pay $0.
 
 ---
 
 ## License
 
 MIT
+

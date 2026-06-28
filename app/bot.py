@@ -1,4 +1,4 @@
-from app.session import get_session, update_session, reset_session
+from app.session import get_session, update_session, reset_session, go_back_one_step
 from app.database import products_col, businesses_col
 from app.config import (
     TWILIO_ACCOUNT_SID,
@@ -84,9 +84,27 @@ def generate_invoice_number(business_id):
     return f"{prefix}-{counter:03d}"
 
 
-# ── GST Lookup ─────────────────────────────────────────────
+# ── GST Lookup (with cache) ────────────────────────────────
 def fetch_gst_details(gstin):
-    """Fetch company details from GSTIN using Appyflow API with key."""
+    """Fetch company details from GSTIN.
+    Checks MongoDB cache first to save API credits. On a cache miss,
+    calls the Appyflow API and stores the result for future lookups.
+    """
+    from app.database import gstin_cache_col
+    from datetime import datetime, timezone
+
+    # ── 1. Check cache ──────────────────────────────────────
+    cached = gstin_cache_col.find_one({"gstin": gstin})
+    if cached:
+        return {
+            "name": cached["name"],
+            "address": cached["address"],
+            "status": cached.get("status", ""),
+            "found": True,
+            "cached": True,
+        }
+
+    # ── 2. Cache miss → call Appyflow API ───────────────────
     try:
         api_key = APPYFLOW_API_KEY
         if not api_key:
@@ -121,11 +139,26 @@ def fetch_gst_details(gstin):
                         address = str(addr_parts) if addr_parts else ""
 
                     status = info.get("sts", "")
+
+                    # ── 3. Store in cache ───────────────────
+                    gstin_cache_col.update_one(
+                        {"gstin": gstin},
+                        {"$set": {
+                            "gstin": gstin,
+                            "name": name,
+                            "address": address,
+                            "status": status,
+                            "fetched_at": datetime.now(timezone.utc),
+                        }},
+                        upsert=True,
+                    )
+
                     return {
                         "name": name,
                         "address": address,
                         "status": status,
-                        "found": True
+                        "found": True,
+                        "cached": False,
                     }
     except Exception:
         pass
@@ -240,6 +273,57 @@ def _send_pdf(business, phone, pdf_path, invoice_no):
     send_pdf_whatsapp(business, phone, pdf_path, invoice_no, public_url)
 
 
+# ── Re-prompt Helper ───────────────────────────────────────
+def _reprompt_for_step(business, phone, step):
+    """Send the appropriate prompt for the given step after a cancel-step."""
+    bid = business["business_id"]
+    if step == "IDLE":
+        send_options(business, phone, "Welcome to Billing Bot.", ["New Bill", "Exit"])
+    elif step == "ENTER_INVOICE_NO":
+        send_message(business, phone, "Enter invoice number (e.g. INV-001):")
+    elif step == "ENTER_BUYER_GSTIN":
+        send_message(business, phone, "Enter buyer GSTIN:")
+    elif step == "ENTER_BUYER_NAME":
+        send_message(business, phone, "Enter buyer company name:")
+    elif step == "ENTER_BUYER_ADDRESS":
+        send_message(business, phone, "Enter buyer address:")
+    elif step == "CONFIRM_BUYER":
+        session = get_session(bid, phone)
+        buyer = session.get("buyer", {})
+        send_options(business, phone,
+            f"Buyer Details:\nName: {buyer.get('name', 'N/A')}\n"
+            f"Address: {buyer.get('address', 'N/A')}\n"
+            f"GSTIN: {buyer.get('gstin', 'N/A')}\n\nCorrect?",
+            ["Yes", "Edit", "Cancel"])
+    elif step == "SELECT_SALE_TYPE":
+        send_options(business, phone, "Select sale type:", ["State Sale", "Inter-state", "Cancel"])
+    elif step == "SELECT_PRODUCT":
+        show_product_list(business, phone)
+    elif step == "ENTER_CUSTOM_PRODUCT":
+        send_message(business, phone, "Enter product name:")
+    elif step == "ENTER_CUSTOM_HSN":
+        send_message(business, phone, "Enter HSN code:")
+    elif step == "SELECT_GST_RATE":
+        show_gst_rates(business, phone)
+    elif step == "ENTER_CUSTOM_GST_RATE":
+        send_message(business, phone, "Enter custom GST rate (number only, e.g. 3):")
+    elif step == "ENTER_RATE":
+        send_message(business, phone, "Enter rate per unit:")
+    elif step == "SELECT_UNIT":
+        show_units(business, phone)
+    elif step == "ENTER_CUSTOM_UNIT":
+        send_message(business, phone, "Enter custom unit (e.g. BAG, ROLL):")
+    elif step == "ENTER_QUANTITY":
+        send_message(business, phone, "Enter quantity:")
+    elif step == "ADD_MORE_OR_FINISH":
+        send_options(business, phone, "Add more products?", ["Add Product", "Generate Bill", "Cancel"])
+    elif step == "CONFIRM_BILL":
+        session = get_session(bid, phone)
+        show_summary(business, phone, session)
+    else:
+        send_options(business, phone, "Welcome to Billing Bot.", ["New Bill", "Exit"])
+
+
 # ── Main Handler ───────────────────────────────────────────
 def handle_message(business, phone, message):
     bid = business["business_id"]
@@ -247,7 +331,26 @@ def handle_message(business, phone, message):
     step = session["step"]
     msg = message.strip()
 
-    # Cancel at any step
+    # ── CANCEL (all caps) → cancel entire bill, start over ──
+    if msg == "CANCEL":
+        reset_session(bid, phone)
+        send_options(business, phone,
+            "🚫 Bill cancelled. Everything has been reset.\n\nStart a new bill?",
+            ["New Bill", "Exit"])
+        return
+
+    # ── "cancel step" (case-insensitive) → undo previous step ──
+    if msg.lower() == "cancel step":
+        new_step, success = go_back_one_step(bid, phone)
+        if success:
+            send_message(business, phone, f"↩️ Step cancelled. Going back...")
+            _reprompt_for_step(business, phone, new_step)
+        else:
+            send_message(business, phone, "ℹ️ Nothing to cancel — you're at the start.")
+            send_options(business, phone, "Welcome to Billing Bot.", ["New Bill", "Exit"])
+        return
+
+    # ── Legacy cancel ("0" or "cancel" lowercase) for menu options ──
     if msg == "0" or msg.lower() == "cancel":
         reset_session(bid, phone)
         send_options(business, phone, "Bill cancelled. Start a new one?", ["New Bill", "Exit"])
@@ -256,12 +359,19 @@ def handle_message(business, phone, message):
     # IDLE
     if step == "IDLE":
         if msg == "1":
-            # Auto-generate invoice number
-            invoice_no = generate_invoice_number(bid)
-            update_session(bid, phone, {"step": "ENTER_BUYER_GSTIN", "invoice_no": invoice_no})
-            send_message(business, phone, f"Invoice #{invoice_no} created.\n\nEnter buyer GSTIN:")
+            update_session(bid, phone, {"step": "ENTER_INVOICE_NO"})
+            send_message(business, phone, "Enter invoice number (e.g. INV-001):")
         else:
             send_options(business, phone, "Welcome to Billing Bot.", ["New Bill", "Exit"])
+
+    # ENTER INVOICE NUMBER (manual)
+    elif step == "ENTER_INVOICE_NO":
+        invoice_no = msg.strip()
+        if not invoice_no:
+            send_message(business, phone, "Invoice number cannot be empty. Please enter again:")
+            return
+        update_session(bid, phone, {"step": "ENTER_BUYER_GSTIN", "invoice_no": invoice_no})
+        send_message(business, phone, f"Invoice #{invoice_no} set.\n\nEnter buyer GSTIN:")
 
     # ENTER BUYER GSTIN
     elif step == "ENTER_BUYER_GSTIN":
@@ -276,8 +386,15 @@ def handle_message(business, phone, message):
             buyer["name"] = gst_info["name"]
             buyer["address"] = gst_info["address"]
             update_session(bid, phone, {"buyer": buyer, "step": "CONFIRM_BUYER"})
+
+            # Let the user know if this was a cached lookup (saved API credit)
+            if gst_info.get("cached"):
+                header = "💾 GST Details (from saved records)"
+            else:
+                header = "✅ GST Details Found!"
+
             send_options(business, phone,
-                f"✅ GST Details Found!\n\n"
+                f"{header}\n\n"
                 f"Name: {buyer['name']}\n"
                 f"Address: {buyer['address']}\n"
                 f"GSTIN: {buyer['gstin']}\n"

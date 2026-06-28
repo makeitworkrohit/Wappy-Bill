@@ -38,7 +38,8 @@ def _optional(key: str, default: str = "") -> str:
 MONGO_URI: str = _require("MONGO_URI")
 
 # ── Public URL (ngrok / deployed domain) ─────────────────────
-PUBLIC_URL: str = _require("PUBLIC_URL")
+# Optional at startup — set after first deploy via: gcloud run services update
+PUBLIC_URL: str = _optional("PUBLIC_URL", "")
 
 # ── Appyflow GST Lookup ───────────────────────────────────────
 APPYFLOW_API_KEY: str = _optional("APPYFLOW_API_KEY")
